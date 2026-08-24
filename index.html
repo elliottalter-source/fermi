@@ -1,0 +1,1406 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>FERMI — le jeu des ordres de grandeur</title>
+
+  <!-- ============================================================
+       FIREBASE : la seule dépendance externe, nécessaire UNIQUEMENT
+       pour le mode multi-téléphones. Les modes solo et "même
+       téléphone" marchent même sans internet.
+       "compat" = l'ancienne syntaxe firebase.xxx(), plus simple.
+       ============================================================ -->
+  <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-database-compat.js"></script>
+
+  <style>
+    :root {
+      --fond: #14102e;         /* violet nuit */
+      --fond-2: #221a4d;       /* violet un peu plus clair pour les cartes */
+      --texte: #fdf6ff;
+      --texte-2: #b7aee0;      /* texte secondaire */
+      --rose: #ff4fa3;
+      --jaune: #ffd166;
+      --aqua: #3de0c5;
+      --orange: #ff8c42;
+      --ombre: #0a0720;        /* ombre "dure" des boutons et cartes */
+      --rayon: 18px;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    html { scroll-behavior: smooth; }
+
+    body {
+      font-family: "Segoe UI", system-ui, -apple-system, Roboto, Helvetica, sans-serif;
+      color: var(--texte);
+      background: radial-gradient(circle at 20% 0%, #2a1b6b 0%, var(--fond) 55%);
+      min-height: 100vh;
+      line-height: 1.45;
+      overflow-x: hidden;
+    }
+
+    /* ---------- Fond animé : des chiffres qui flottent ----------
+       Les <span> sont créés par le JavaScript, chacun avec une
+       taille, une position et une vitesse différentes. */
+    #fond-flottant {
+      position: fixed; inset: 0;
+      pointer-events: none; /* on peut cliquer à travers */
+      z-index: 0;
+      overflow: hidden;
+    }
+    #fond-flottant span {
+      position: absolute;
+      bottom: -10vh;
+      font-family: "Arial Black", Impact, sans-serif;
+      font-weight: 900;
+      color: rgba(255, 255, 255, 0.05);
+      animation: monte linear infinite;
+      user-select: none;
+    }
+    @keyframes monte {
+      from { transform: translateY(0) rotate(-8deg); }
+      to   { transform: translateY(-120vh) rotate(12deg); }
+    }
+
+    main {
+      position: relative; z-index: 1;
+      max-width: 520px;
+      margin: 0 auto;
+      padding: 24px 16px 48px;
+    }
+
+    /* ---------- Titre en mode "sticker" ---------- */
+    header { text-align: center; margin-bottom: 24px; }
+    .logo {
+      display: inline-block;
+      font-family: "Arial Black", Impact, "Helvetica Neue", sans-serif;
+      font-size: clamp(3rem, 16vw, 4.5rem);
+      line-height: 1;
+      letter-spacing: 0.02em;
+      color: var(--jaune);
+      transform: rotate(-3deg);
+      text-shadow:
+        4px 4px 0 var(--rose),
+        8px 8px 0 var(--ombre);
+      animation: flotte 4s ease-in-out infinite;
+    }
+    @keyframes flotte {
+      0%, 100% { transform: rotate(-3deg) translateY(0); }
+      50%      { transform: rotate(-2deg) translateY(-6px); }
+    }
+    header p { color: var(--texte-2); margin-top: 10px; font-size: 1rem; }
+
+    /* ---------- Écrans ---------- */
+    .ecran { display: none; }
+    .ecran.actif { display: block; animation: pop 0.35s cubic-bezier(.2,.9,.3,1.3); }
+    @keyframes pop {
+      from { opacity: 0; transform: scale(0.94) translateY(12px); }
+      to   { opacity: 1; transform: none; }
+    }
+
+    /* ---------- Cartes ---------- */
+    .carte {
+      background: var(--fond-2);
+      border-radius: var(--rayon);
+      padding: 22px;
+      margin-bottom: 16px;
+      border: 2px solid rgba(255,255,255,0.08);
+      box-shadow: 6px 6px 0 var(--ombre);
+    }
+    .carte.apparait { animation: pop 0.4s cubic-bezier(.2,.9,.3,1.3) both; }
+
+    h2 {
+      font-family: "Arial Black", Impact, sans-serif;
+      font-size: 1.4rem;
+      margin-bottom: 12px;
+      color: var(--aqua);
+    }
+
+    /* ---------- Boutons "arcade" ---------- */
+    button {
+      font: inherit;
+      font-family: "Arial Black", Impact, sans-serif;
+      font-size: 1.05rem;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      width: 100%;
+      padding: 16px;
+      border: none;
+      border-radius: var(--rayon);
+      background: var(--rose);
+      color: var(--texte);
+      cursor: pointer;
+      margin-top: 12px;
+      box-shadow: 0 6px 0 #b8226d;
+      transition: transform 0.08s, box-shadow 0.08s;
+    }
+    button:hover { transform: translateY(-2px); box-shadow: 0 8px 0 #b8226d; }
+    button:active { transform: translateY(4px); box-shadow: 0 2px 0 #b8226d; } /* effet "enfoncé" */
+    button.aqua   { background: var(--aqua); color: var(--fond); box-shadow: 0 6px 0 #1e9c88; }
+    button.aqua:hover { box-shadow: 0 8px 0 #1e9c88; }
+    button.aqua:active { box-shadow: 0 2px 0 #1e9c88; }
+    button.jaune  { background: var(--jaune); color: var(--fond); box-shadow: 0 6px 0 #c99a2e; }
+    button.jaune:hover { box-shadow: 0 8px 0 #c99a2e; }
+    button.jaune:active { box-shadow: 0 2px 0 #c99a2e; }
+    button.discret {
+      background: transparent; color: var(--texte-2);
+      box-shadow: none; border: 2px dashed rgba(255,255,255,0.2);
+      font-size: 0.9rem;
+    }
+    button:disabled { opacity: 0.4; cursor: not-allowed; transform: none; }
+    button:focus-visible, input:focus-visible { outline: 3px solid var(--jaune); outline-offset: 3px; }
+
+    /* ---------- Champs ---------- */
+    input {
+      font: inherit;
+      width: 100%;
+      padding: 16px;
+      border: 2px solid rgba(255,255,255,0.15);
+      border-radius: var(--rayon);
+      background: var(--fond);
+      color: var(--texte);
+      transition: border-color 0.2s;
+    }
+    input:focus { border-color: var(--aqua); }
+    input[type="number"] {
+      font-family: "Courier New", monospace;
+      font-size: 1.8rem;
+      font-weight: bold;
+      text-align: center;
+      color: var(--jaune);
+    }
+    /* Retire les petites flèches des champs numériques */
+    input[type="number"]::-webkit-inner-spin-button { -webkit-appearance: none; }
+    input[type="number"] { -moz-appearance: textfield; }
+    label { display: block; font-size: 0.85rem; color: var(--texte-2); margin-bottom: 6px; text-transform: uppercase; letter-spacing: 0.08em; }
+
+    /* ---------- Étiquettes ---------- */
+    .etiquette-cat {
+      display: inline-block;
+      font-size: 0.78rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.1em;
+      padding: 5px 12px;
+      border-radius: 999px;
+      background: var(--orange);
+      color: var(--fond);
+      margin-bottom: 14px;
+      transform: rotate(-2deg);
+    }
+    .question {
+      font-size: 1.45rem;
+      font-weight: 700;
+      line-height: 1.3;
+      margin-bottom: 18px;
+    }
+    .unite {
+      text-align: center;
+      color: var(--texte-2);
+      margin-top: 8px;
+      font-size: 0.95rem;
+    }
+    .unite strong { color: var(--aqua); }
+    .progression {
+      display: flex; gap: 6px; margin-bottom: 14px;
+    }
+    /* Barre de progression : un petit segment par question */
+    .progression i {
+      flex: 1; height: 6px; border-radius: 3px;
+      background: rgba(255,255,255,0.12);
+    }
+    .progression i.fait { background: var(--aqua); }
+    .progression i.en-cours { background: var(--jaune); animation: pulse 1s infinite alternate; }
+    @keyframes pulse { from { opacity: 0.6; } to { opacity: 1; } }
+
+    /* ---------- Écran "passe le téléphone" ---------- */
+    .grand-nom {
+      font-family: "Arial Black", Impact, sans-serif;
+      font-size: clamp(2.2rem, 12vw, 3.5rem);
+      color: var(--jaune);
+      text-align: center;
+      line-height: 1.1;
+      margin: 14px 0;
+      animation: tremble 0.6s cubic-bezier(.2,.9,.3,1.3);
+    }
+    @keyframes tremble {
+      0% { transform: scale(0.3) rotate(-10deg); opacity: 0; }
+      70% { transform: scale(1.1) rotate(3deg); }
+      100% { transform: none; opacity: 1; }
+    }
+    .emoji-geant { font-size: 4rem; text-align: center; display: block; }
+
+    /* ---------- Révélation de la réponse ----------
+       Le nombre "tourne" (chiffres aléatoires) avant de se figer. */
+    .reveal {
+      font-family: "Courier New", monospace;
+      font-size: clamp(1.8rem, 9vw, 2.6rem);
+      font-weight: bold;
+      color: var(--jaune);
+      text-align: center;
+      letter-spacing: 0.02em;
+      word-break: break-all;
+    }
+    .reveal.fige { animation: flash 0.5s; }
+    @keyframes flash {
+      0% { color: white; text-shadow: 0 0 20px var(--jaune); transform: scale(1.15); }
+      100% { color: var(--jaune); text-shadow: none; transform: none; }
+    }
+    .source { text-align: center; color: var(--texte-2); font-size: 0.85rem; margin-top: 8px; }
+
+    /* ---------- Résultat par joueur ---------- */
+    .ligne-joueur { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+    .nom-joueur { font-weight: 700; font-size: 1.05rem; }
+    .estimation { color: var(--texte-2); font-family: "Courier New", monospace; font-size: 0.95rem; }
+    .score {
+      font-family: "Arial Black", Impact, sans-serif;
+      font-size: 2.2rem;
+      color: var(--aqua);
+      min-width: 90px;
+      text-align: right;
+    }
+    .mention {
+      display: inline-block;
+      margin-top: 8px;
+      font-size: 0.85rem;
+      font-weight: 700;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: rgba(255,255,255,0.08);
+    }
+    .mention.top { background: var(--jaune); color: var(--fond); }
+    .trophee { font-size: 1.3rem; }
+
+    /* ---------- Règle logarithmique ---------- */
+    .regle {
+      position: relative;
+      height: 34px;
+      margin: 18px 0 26px;
+      border-bottom: 2px solid rgba(255,255,255,0.25);
+    }
+    .regle .grad {
+      position: absolute; bottom: 0;
+      width: 1px; height: 8px;
+      background: rgba(255,255,255,0.35);
+      transform: translateX(-50%);
+    }
+    .regle .grad.centre { height: 16px; width: 3px; background: var(--jaune); border-radius: 2px; }
+    .regle .lab {
+      position: absolute; bottom: -20px;
+      transform: translateX(-50%);
+      font-size: 0.65rem; color: var(--texte-2); white-space: nowrap;
+    }
+    .regle .repere {
+      position: absolute; bottom: 3px;
+      width: 16px; height: 16px; border-radius: 50%;
+      background: var(--rose);
+      box-shadow: 0 0 0 3px var(--fond-2), 0 0 12px var(--rose);
+      transform: translateX(-50%);
+      /* On anime "left" : le point glisse depuis le bord vers sa place */
+      transition: left 0.9s cubic-bezier(.2,.9,.3,1.2);
+    }
+
+    /* ---------- Podium ---------- */
+    .podium {
+      display: flex; align-items: flex-end; justify-content: center;
+      gap: 8px; margin: 20px 0 10px; height: 190px;
+    }
+    .marche {
+      flex: 1; max-width: 120px;
+      border-radius: 12px 12px 0 0;
+      text-align: center;
+      padding-top: 10px;
+      display: flex; flex-direction: column; justify-content: flex-start;
+      animation: pousse 0.8s cubic-bezier(.2,.9,.3,1.2) both;
+      transform-origin: bottom;
+    }
+    @keyframes pousse { from { transform: scaleY(0); } to { transform: scaleY(1); } }
+    .marche.or     { height: 100%; background: var(--jaune); color: var(--fond); animation-delay: 0.5s; }
+    .marche.argent { height: 75%;  background: #cfd6e6; color: var(--fond); animation-delay: 0.3s; }
+    .marche.bronze { height: 55%;  background: #d98c4a; color: var(--fond); animation-delay: 0.1s; }
+    .marche .medaille { font-size: 1.8rem; }
+    .marche .nom { font-weight: 900; font-size: 0.9rem; padding: 0 4px; word-break: break-word; }
+    .marche .pts { font-family: "Arial Black", Impact, sans-serif; font-size: 1.1rem; }
+
+    .liste { list-style: none; }
+    .liste li {
+      display: flex; justify-content: space-between; align-items: center;
+      padding: 12px 0;
+      border-bottom: 1px dashed rgba(255,255,255,0.12);
+    }
+    .liste li:last-child { border-bottom: none; }
+    .liste .nombre { font-family: "Arial Black", Impact, sans-serif; color: var(--aqua); }
+    .liste .rang { color: var(--jaune); font-weight: 900; margin-right: 10px; }
+    .mini-btn {
+      width: auto; padding: 8px 14px; margin: 0; font-size: 0.75rem;
+      background: transparent; color: var(--texte-2);
+      box-shadow: none; border: 2px solid rgba(255,255,255,0.2);
+    }
+    .mini-btn:hover, .mini-btn:active { transform: none; box-shadow: none; border-color: var(--rose); color: var(--rose); }
+
+    .erreur { color: var(--orange); font-size: 0.9rem; margin-top: 8px; min-height: 1.3em; text-align: center; }
+    .centre { text-align: center; }
+    .aide { color: var(--texte-2); font-size: 0.9rem; }
+    .score-solo {
+      font-family: "Arial Black", Impact, sans-serif;
+      font-size: 4rem; color: var(--jaune); text-align: center; line-height: 1;
+      text-shadow: 4px 4px 0 var(--rose);
+    }
+
+    /* Canvas des confettis, par-dessus tout */
+    #confettis { position: fixed; inset: 0; pointer-events: none; z-index: 5; }
+
+    /* Personnes qui désactivent les animations : on coupe tout */
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { animation: none !important; transition: none !important; }
+    }
+  
+    /* ---------- Multi-téléphones ---------- */
+    .code-salle {
+      font-family: "Arial Black", Impact, sans-serif;
+      font-size: clamp(3rem, 20vw, 5rem);
+      letter-spacing: 0.15em;
+      text-align: center;
+      color: var(--jaune);
+      text-shadow: 4px 4px 0 var(--rose);
+      margin: 6px 0;
+    }
+    .lien-salle { font-family: "Courier New", monospace; font-size: 0.8rem; color: var(--texte-2); text-align: center; word-break: break-all; }
+    .jetons { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin: 14px 0; min-height: 40px; }
+    .jeton {
+      padding: 8px 14px; border-radius: 999px;
+      background: rgba(255,255,255,0.08); font-weight: 700;
+      animation: pop 0.4s cubic-bezier(.2,.9,.3,1.3);
+      transition: background 0.3s, color 0.3s;
+    }
+    .jeton.repondu { background: var(--aqua); color: var(--fond); }
+    .timer { height: 10px; border-radius: 5px; background: rgba(255,255,255,0.12); overflow: hidden; margin-bottom: 14px; }
+    .timer i { display: block; height: 100%; background: linear-gradient(90deg, var(--aqua), var(--jaune), var(--rose)); transition: width 0.25s linear; }
+    .compteur { text-align: center; color: var(--texte-2); font-size: 0.9rem; margin-top: 10px; }
+    .attente { text-align: center; padding: 30px 0; }
+    .attente .points::after { content: "…"; animation: pointille 1.5s steps(4) infinite; }
+    @keyframes pointille { 0% { content: ""; } 25% { content: "."; } 50% { content: ".."; } 75% { content: "..."; } }
+    .onglets { display: flex; gap: 8px; margin-bottom: 14px; }
+    .onglets button { margin: 0; font-size: 0.85rem; padding: 10px; }
+    .onglets button.inactif { background: transparent; color: var(--texte-2); box-shadow: none; border: 2px solid rgba(255,255,255,0.15); }
+    .mini-classement li { padding: 8px 0; }
+    .verrouille { opacity: 0.5; pointer-events: none; }
+  </style>
+</head>
+
+<body>
+<div id="fond-flottant"></div>
+<canvas id="confettis"></canvas>
+
+<main>
+  <header>
+    <div class="logo">FERMI</div>
+    <p>Personne ne connaît la réponse. Le but, c'est d'être le moins loin.</p>
+  </header>
+
+  <!-- ==================== ACCUEIL ==================== -->
+  <section id="ecran-accueil" class="ecran actif">
+    <div class="carte">
+      <h2>La règle du jeu</h2>
+      <p>Dix questions absurdes mais vraies. Tu estimes, on compare avec la vraie réponse.
+      Tomber dans le bon <strong>ordre de grandeur</strong>, c'est déjà gagner des points.
+      Être à 20 % près, c'est le jackpot.</p>
+    </div>
+    <div class="carte">
+      <button id="btn-multi" class="jaune">📡 Chacun sur son téléphone</button>
+      <button id="btn-local">🎉 Tous sur ce téléphone</button>
+      <button id="btn-solo" class="aqua">Jouer seul</button>
+      <p class="erreur" id="erreur-accueil"></p>
+    </div>
+  </section>
+
+  <!-- ==================== JOUEURS (mode même téléphone) ==================== -->
+  <section id="ecran-joueurs" class="ecran">
+    <div class="carte">
+      <h2>Qui est là ce soir ?</h2>
+      <label for="champ-nom">Prénom ou surnom</label>
+      <input type="text" id="champ-nom" placeholder="Ex : Elliott" maxlength="16" autocomplete="off">
+      <button id="btn-ajouter" class="discret">+ Ajouter</button>
+      <p class="erreur" id="erreur-nom"></p>
+      <ul class="liste" id="liste-joueurs"></ul>
+      <button id="btn-commencer" class="jaune" disabled>C'est parti !</button>
+    </div>
+    <button id="btn-retour-accueil" class="discret">← Retour</button>
+  </section>
+
+  <!-- ==================== PASSE LE TÉLÉPHONE ==================== -->
+  <section id="ecran-passe" class="ecran">
+    <div class="carte centre">
+      <span class="emoji-geant" id="emoji-passe">📱</span>
+      <p class="aide">Passe le téléphone à</p>
+      <p class="grand-nom" id="nom-passe"></p>
+      <p class="aide">Les autres, on ne regarde pas !</p>
+      <button id="btn-pret" class="aqua">C'est moi, je suis prêt·e</button>
+    </div>
+  </section>
+
+  <!-- ==================== QUESTION (solo + même téléphone) ==================== -->
+  <section id="ecran-question" class="ecran">
+    <div class="progression" id="progression"></div>
+    <div class="carte">
+      <span class="etiquette-cat" id="categorie"></span>
+      <p class="question" id="texte-question"></p>
+      <label for="champ-reponse" id="label-reponse">Ton estimation</label>
+      <input type="number" id="champ-reponse" inputmode="decimal" step="any" placeholder="?" autocomplete="off">
+      <p class="unite">Réponds en <strong id="unite"></strong></p>
+      <p class="erreur" id="erreur-reponse"></p>
+      <button id="btn-valider">Je tente ça</button>
+    </div>
+  </section>
+
+  <!-- ==================== RÉSULTAT DE LA MANCHE (solo + même téléphone) ==================== -->
+  <section id="ecran-resultat" class="ecran">
+    <div class="carte">
+      <p class="aide centre">La vraie réponse est…</p>
+      <p class="reveal" id="reveal"></p>
+      <p class="source" id="source"></p>
+    </div>
+    <div id="resultats-joueurs"></div>
+    <button id="btn-suivant" class="jaune">Question suivante →</button>
+  </section>
+
+  <!-- ==================== FIN (solo + même téléphone) ==================== -->
+  <section id="ecran-fin" class="ecran">
+    <div class="carte" id="carte-fin">
+      <h2 id="titre-fin"></h2>
+      <div id="contenu-fin"></div>
+    </div>
+    <button id="btn-rejouer" class="jaune">Rejouer</button>
+    <button id="btn-accueil-fin" class="discret">Changer de mode</button>
+  </section>
+
+  <!-- ==================== MULTI : CRÉER OU REJOINDRE ==================== -->
+  <section id="ecran-multi-accueil" class="ecran">
+    <div class="carte">
+      <div class="onglets">
+        <button id="onglet-rejoindre" class="aqua">Rejoindre</button>
+        <button id="onglet-creer" class="inactif">Créer une salle</button>
+      </div>
+      <div id="bloc-rejoindre">
+        <label for="champ-code">Code de la salle</label>
+        <input type="text" id="champ-code" placeholder="ABCD" maxlength="4" autocomplete="off" style="text-transform:uppercase;text-align:center;font-size:1.6rem;letter-spacing:0.2em">
+        <label for="champ-pseudo" style="margin-top:12px">Ton prénom</label>
+        <input type="text" id="champ-pseudo" placeholder="Ex : Elliott" maxlength="16" autocomplete="off">
+        <button id="btn-rejoindre">Entrer dans la salle</button>
+      </div>
+      <div id="bloc-creer" style="display:none">
+        <p class="aide">Cet écran deviendra l'écran principal : mets-le sur un ordi ou une télé si tu peux, tout le monde le regarde. Pour jouer toi aussi, rejoins la salle depuis ton téléphone.</p>
+        <button id="btn-creer" class="jaune">Créer la salle</button>
+      </div>
+      <p class="erreur" id="erreur-multi"></p>
+    </div>
+    <button id="btn-multi-retour" class="discret">← Retour</button>
+  </section>
+
+  <!-- ==================== MULTI : LOBBY (hôte) ==================== -->
+  <section id="ecran-hote-lobby" class="ecran">
+    <div class="carte centre">
+      <p class="aide">Rejoignez la salle avec le code</p>
+      <p class="code-salle" id="code-affiche"></p>
+      <p class="lien-salle" id="lien-affiche"></p>
+      <div class="jetons" id="jetons-lobby"></div>
+      <p class="aide" id="aide-lobby">En attente des joueurs<span class="points"></span></p>
+      <button id="btn-lancer" class="jaune" disabled>Lancer la partie</button>
+    </div>
+  </section>
+
+  <!-- ==================== MULTI : QUESTION (hôte) ==================== -->
+  <section id="ecran-hote-question" class="ecran">
+    <div class="progression" id="progression-hote"></div>
+    <div class="timer"><i id="timer-hote" style="width:100%"></i></div>
+    <div class="carte">
+      <span class="etiquette-cat" id="categorie-hote"></span>
+      <p class="question" id="texte-question-hote"></p>
+      <p class="unite">Réponse en <strong id="unite-hote"></strong></p>
+      <div class="jetons" id="jetons-question"></div>
+      <p class="compteur" id="compteur-hote"></p>
+    </div>
+    <button id="btn-forcer" class="discret">Révéler maintenant</button>
+  </section>
+
+  <!-- ==================== MULTI : RÉSULTAT (hôte) ==================== -->
+  <section id="ecran-hote-resultat" class="ecran">
+    <div class="carte">
+      <p class="aide centre">La vraie réponse est…</p>
+      <p class="reveal" id="reveal-hote"></p>
+      <p class="source" id="source-hote"></p>
+    </div>
+    <div id="resultats-hote"></div>
+    <button id="btn-suivant-hote" class="jaune">Question suivante →</button>
+  </section>
+
+  <!-- ==================== MULTI : FIN (hôte et joueurs) ==================== -->
+  <section id="ecran-multi-fin" class="ecran">
+    <div class="carte">
+      <h2>Le podium</h2>
+      <div id="contenu-multi-fin"></div>
+    </div>
+    <button id="btn-multi-rejouer" class="jaune" style="display:none">Rejouer avec les mêmes</button>
+    <button id="btn-multi-quitter" class="discret">Quitter</button>
+  </section>
+
+  <!-- ==================== MULTI : ÉCRANS JOUEUR ==================== -->
+  <section id="ecran-joueur-attente" class="ecran">
+    <div class="carte attente">
+      <span class="emoji-geant">🛋️</span>
+      <p class="grand-nom" id="pseudo-attente"></p>
+      <p class="aide" id="texte-attente">Tu es dans la salle. Regarde l'écran principal<span class="points"></span></p>
+    </div>
+  </section>
+
+  <section id="ecran-joueur-question" class="ecran">
+    <div class="timer"><i id="timer-joueur" style="width:100%"></i></div>
+    <div class="carte">
+      <span class="etiquette-cat" id="categorie-joueur"></span>
+      <p class="question" id="texte-question-joueur"></p>
+      <div id="bloc-saisie-joueur">
+        <label for="champ-reponse-joueur">Ton estimation</label>
+        <input type="number" id="champ-reponse-joueur" inputmode="decimal" step="any" placeholder="?" autocomplete="off">
+        <p class="unite">Réponds en <strong id="unite-joueur"></strong></p>
+        <p class="erreur" id="erreur-joueur"></p>
+        <button id="btn-valider-joueur">Je tente ça</button>
+      </div>
+      <p class="attente" id="joueur-a-repondu" style="display:none">✅ C'est envoyé. On attend les autres<span class="points"></span></p>
+    </div>
+  </section>
+
+  <section id="ecran-joueur-resultat" class="ecran">
+    <div class="carte">
+      <p class="aide centre">La vraie réponse</p>
+      <p class="reveal fige" id="reveal-joueur"></p>
+      <p class="source" id="source-joueur"></p>
+    </div>
+    <div id="resultat-joueur"></div>
+    <div class="carte">
+      <p class="aide">Classement provisoire</p>
+      <ul class="liste mini-classement" id="mini-classement"></ul>
+    </div>
+  </section>
+</main>
+
+<script>
+// ================================================================
+// 0. CONFIGURATION FIREBASE  ← À REMPLIR (voir le guide)
+// Ces valeurs ne sont PAS secrètes : elles identifient juste ton
+// projet. La sécurité se règle dans les "règles" de la base.
+// ================================================================
+const CONFIG_FIREBASE = {
+  apiKey: "AIzaSyCcOz24CIC_9K5oIysXDcmWnaGwc04AnsQ",
+  authDomain: "fermi-fddf3.firebaseapp.com",
+  databaseURL: "https://fermi-fddf3-default-rtdb.europe-west1.firebasedatabase.app",
+  projectId: "fermi-fddf3",
+};
+const DUREE_QUESTION = 40; // secondes pour répondre en multi
+
+// ================================================================
+// 1. BANQUE DE QUESTIONS
+// ================================================================
+const BANQUE = [
+  // --- Bouffe ---
+  { categorie: "Bouffe", texte: "Combien de Big Mac sont vendus dans le monde chaque seconde ?", reponse: 75, unite: "Big Mac", source: "≈ 2,4 milliards par an" },
+  { categorie: "Bouffe", texte: "Combien de baguettes sont vendues en France chaque jour ?", reponse: 16000000, unite: "baguettes", source: "≈ 6 milliards par an" },
+  { categorie: "Bouffe", texte: "Combien de calories dans une bonne raclette (une portion, sans se retenir) ?", reponse: 1000, unite: "kcal", source: "Fromage + charcuterie + patates" },
+  { categorie: "Bouffe", texte: "Combien de bulles s'échappent d'un verre de champagne ?", reponse: 1000000, unite: "bulles", source: "Étude de Gérard Liger-Belair, physicien du champagne" },
+  { categorie: "Bouffe", texte: "Combien de cafés sont bus dans le monde chaque jour ?", reponse: 2e9, unite: "cafés", source: "Organisation internationale du café" },
+
+  // --- Animaux ---
+  { categorie: "Animaux", texte: "Combien d'heures par jour dort un chat ?", reponse: 14, unite: "heures", source: "12 à 16 h selon l'âge (et la motivation)" },
+  { categorie: "Animaux", texte: "Combien pèse le cœur d'une baleine bleue ?", reponse: 180, unite: "kg", source: "La taille d'une petite voiture" },
+  { categorie: "Animaux", texte: "Combien de fois par seconde un colibri bat-il des ailes ?", reponse: 50, unite: "battements", source: "Jusqu'à 80 pour les plus petites espèces" },
+  { categorie: "Animaux", texte: "À quelle vitesse court une poule à fond ?", reponse: 14, unite: "km/h", source: "Plus vite que la plupart des joggeurs" },
+  { categorie: "Animaux", texte: "Combien de fourmis faudrait-il pour faire le poids d'un humain de 70 kg ?", reponse: 23000000, unite: "fourmis", source: "≈ 3 mg par fourmi" },
+
+  // --- Pop culture ---
+  { categorie: "Pop culture", texte: "Combien de vues a « Baby Shark » sur YouTube ?", reponse: 1.5e10, unite: "vues", source: "Vidéo la plus vue de l'histoire (≈ 15 milliards)" },
+  { categorie: "Pop culture", texte: "Combien d'épisodes des Simpson ont été diffusés ?", reponse: 780, unite: "épisodes", source: "36 saisons depuis 1989" },
+  { categorie: "Pop culture", texte: "Combien de pages font les 7 tomes d'Harry Potter mis bout à bout ?", reponse: 4200, unite: "pages", source: "Édition française poche" },
+  { categorie: "Pop culture", texte: "Combien de Pokémon différents existent ?", reponse: 1025, unite: "Pokémon", source: "Jusqu'à la 9e génération" },
+  { categorie: "Pop culture", texte: "Combien de personnages meurent à l'écran dans Game of Thrones (toute la série) ?", reponse: 6887, unite: "morts", source: "Comptage fan incluant les figurants" },
+
+  // --- Argent ---
+  { categorie: "Argent", texte: "Combien coûte une nuit dans la suite d'hôtel la plus chère du monde (Las Vegas) ?", reponse: 100000, unite: "dollars", source: "Empathy Suite, Palms Casino" },
+  { categorie: "Argent", texte: "Combien gagne Mbappé par jour, salaire seul ?", reponse: 85000, unite: "euros", source: "≈ 30 M€ par an au Real Madrid" },
+  { categorie: "Argent", texte: "Combien de billets de 500 € faut-il pour peser 1 kg ?", reponse: 900, unite: "billets", source: "1,1 g par billet, soit 450 000 € le kilo" },
+  { categorie: "Argent", texte: "Combien a coûté le tableau le plus cher jamais vendu ?", reponse: 4.5e8, unite: "dollars", source: "Salvator Mundi, attribué à Léonard de Vinci, 2017" },
+  { categorie: "Argent", texte: "Combien coûte une pub de 30 secondes pendant le Super Bowl ?", reponse: 7000000, unite: "dollars", source: "Tarif 2024" },
+
+  // --- Vie quotidienne ---
+  { categorie: "Quotidien", texte: "Combien de fois par jour déverrouille-t-on son téléphone ?", reponse: 150, unite: "fois", source: "Études Apple / Deloitte" },
+  { categorie: "Quotidien", texte: "Combien d'années de sa vie passe-t-on aux toilettes ?", reponse: 3, unite: "années", source: "≈ 1 h par jour cumulée sur 80 ans" },
+  { categorie: "Quotidien", texte: "Combien de mots prononce-t-on par jour, en moyenne ?", reponse: 16000, unite: "mots", source: "Mehl et al., 2007 (hommes et femmes à égalité)" },
+  { categorie: "Quotidien", texte: "Combien de fois un adulte rit-il par jour ?", reponse: 17, unite: "rires", source: "Un enfant : environ 300" },
+  { categorie: "Quotidien", texte: "Combien de rouleaux de papier toilette une personne utilise-t-elle par an ?", reponse: 100, unite: "rouleaux", source: "Moyenne européenne (les Américains : 140)" },
+
+  // --- Records absurdes ---
+  { categorie: "Records", texte: "Quelle longueur totale faisaient les ongles de la femme aux ongles les plus longs du monde ?", reponse: 865, unite: "cm", source: "Lee Redmond, 2008 (8,65 m pour dix doigts)" },
+  { categorie: "Records", texte: "Record du monde de hot-dogs avalés en 10 minutes ?", reponse: 76, unite: "hot-dogs", source: "Joey Chestnut, 2021" },
+  { categorie: "Records", texte: "Quelle surface faisait la plus grande pizza jamais cuisinée ?", reponse: 1260, unite: "m²", source: "Rome, 2012, 40 m de diamètre" },
+  { categorie: "Records", texte: "Combien d'heures a duré le plus long baiser jamais enregistré ?", reponse: 58, unite: "heures", source: "Thaïlande, 2013, sans jamais décoller les lèvres" },
+  { categorie: "Records", texte: "Record du monde pour résoudre un Rubik's cube ?", reponse: 3.1, unite: "secondes", source: "Max Park, 2023 (3,13 s)" },
+
+  // ======================= +100 questions =======================
+  // --- Bouffe (suite) ---
+  { categorie: "Bouffe", texte: "Combien de tonnes de Nutella sont produites chaque année ?", reponse: 365000, unite: "tonnes", source: "Ferrero, soit 1 kg par seconde… et des poussières" },
+  { categorie: "Bouffe", texte: "Combien de pizzas les Français mangent-ils par an ?", reponse: 8e8, unite: "pizzas", source: "≈ 800 millions, 2e pays au monde après les USA" },
+  { categorie: "Bouffe", texte: "Combien de graines y a-t-il sur une fraise ?", reponse: 200, unite: "graines", source: "Elles sont à l'extérieur, c'est le seul fruit comme ça" },
+  { categorie: "Bouffe", texte: "Combien de cacahuètes faut-il pour un pot de beurre de cacahuète de 340 g ?", reponse: 540, unite: "cacahuètes", source: "Chiffre officiel des producteurs américains" },
+  { categorie: "Bouffe", texte: "Combien de grains de raisin pour faire une bouteille de vin ?", reponse: 600, unite: "grains", source: "≈ 1,2 kg de raisin par bouteille" },
+  { categorie: "Bouffe", texte: "Combien pèse un œuf de poule moyen ?", reponse: 60, unite: "g", source: "Calibre « moyen » : 53 à 63 g" },
+  { categorie: "Bouffe", texte: "Combien de M&M's dans un paquet de 1 kg ?", reponse: 1100, unite: "M&M's", source: "≈ 0,9 g par bonbon" },
+  { categorie: "Bouffe", texte: "À quelle température chauffe un four à pizza napolitain ?", reponse: 450, unite: "°C", source: "Cuisson en 60 à 90 secondes" },
+  { categorie: "Bouffe", texte: "Combien de litres de lait faut-il pour faire 1 kg de comté ?", reponse: 10, unite: "litres", source: "Un peu plus de 400 L pour une meule" },
+  { categorie: "Bouffe", texte: "Combien de tasses de thé sont bues chaque jour au Royaume-Uni ?", reponse: 1e8, unite: "tasses", source: "100 millions, presque 2 par personne" },
+  { categorie: "Bouffe", texte: "Combien de kilos de fromage un Français mange-t-il par an ?", reponse: 27, unite: "kg", source: "2e au monde derrière la Grèce" },
+  { categorie: "Bouffe", texte: "Combien de morceaux de sucre dans une canette de Coca (33 cl) ?", reponse: 7, unite: "morceaux", source: "35 g de sucre, morceaux de 5 g" },
+  { categorie: "Bouffe", texte: "Combien de grains de café faut-il pour un expresso ?", reponse: 60, unite: "grains", source: "≈ 7 g de mouture" },
+  { categorie: "Bouffe", texte: "Combien de litres de bière boit un Tchèque par an ?", reponse: 140, unite: "litres", source: "Champions du monde depuis 30 ans" },
+  { categorie: "Bouffe", texte: "Quelle longueur totale font les spaghettis d'un paquet de 500 g mis bout à bout ?", reponse: 100, unite: "mètres", source: "≈ 400 brins de 25 cm" },
+  { categorie: "Bouffe", texte: "Combien d'oursons Haribo sont fabriqués chaque jour ?", reponse: 1e8, unite: "oursons", source: "Chiffre Haribo : 100 millions" },
+  { categorie: "Bouffe", texte: "Combien de calories brûle-t-on en mâchant un chewing-gum pendant une heure ?", reponse: 11, unite: "kcal", source: "Il faudrait 40 h pour compenser un Big Mac" },
+
+  // --- Animaux (suite) ---
+  { categorie: "Animaux", texte: "Combien pèse un éléphant d'Afrique mâle adulte ?", reponse: 6000, unite: "kg", source: "Jusqu'à 7 tonnes pour les plus gros" },
+  { categorie: "Animaux", texte: "Combien de pattes a le mille-pattes qui en a le plus ?", reponse: 1306, unite: "pattes", source: "Eumillipes persephone, découvert en 2021 en Australie" },
+  { categorie: "Animaux", texte: "À quelle vitesse de pointe court un guépard ?", reponse: 110, unite: "km/h", source: "Mais seulement pendant 20 secondes" },
+  { categorie: "Animaux", texte: "Combien d'œufs pond une poule en une année ?", reponse: 300, unite: "œufs", source: "Presque un par jour la première année" },
+  { categorie: "Animaux", texte: "Combien de fois bat le cœur d'une souris par minute ?", reponse: 600, unite: "battements", source: "Contre 70 pour toi" },
+  { categorie: "Animaux", texte: "Combien de chats vivent en France ?", reponse: 1.5e7, unite: "chats", source: "≈ 15 millions, deux fois plus que de chiens" },
+  { categorie: "Animaux", texte: "Combien d'heures met un escargot pour parcourir 1 km ?", reponse: 280, unite: "heures", source: "≈ 1 mm par seconde, soit près de 12 jours" },
+  { categorie: "Animaux", texte: "Combien pèse un ours polaire mâle ?", reponse: 450, unite: "kg", source: "Le plus grand carnivore terrestre" },
+  { categorie: "Animaux", texte: "Combien de dents perd un requin dans sa vie ?", reponse: 30000, unite: "dents", source: "Elles repoussent en permanence" },
+  { categorie: "Animaux", texte: "Combien d'heures par jour dort une girafe ?", reponse: 4, unite: "heures", source: "Souvent par siestes de quelques minutes" },
+  { categorie: "Animaux", texte: "Combien d'abeilles vivent dans une ruche en été ?", reponse: 50000, unite: "abeilles", source: "Entre 40 000 et 60 000" },
+  { categorie: "Animaux", texte: "Combien de kilos de bambou mange un panda par jour ?", reponse: 15, unite: "kg", source: "Il y passe 14 h par jour" },
+  { categorie: "Animaux", texte: "Combien d'espèces de coléoptères (scarabées et compagnie) sont connues ?", reponse: 400000, unite: "espèces", source: "Un animal sur quatre est un coléoptère" },
+  { categorie: "Animaux", texte: "Combien de kilomètres parcourt une hirondelle pour migrer en Afrique ?", reponse: 10000, unite: "km", source: "Aller simple, deux fois par an" },
+  { categorie: "Animaux", texte: "Combien de poulets vivants y a-t-il sur Terre à cet instant ?", reponse: 2.6e10, unite: "poulets", source: "≈ 26 milliards, trois par humain" },
+  { categorie: "Animaux", texte: "Combien d'années peut vivre une tortue géante des Galápagos ?", reponse: 150, unite: "ans", source: "Le record est autour de 175" },
+  { categorie: "Animaux", texte: "Combien de mètres de long fait la langue d'une baleine bleue ?", reponse: 5, unite: "mètres", source: "Elle pèse autant qu'un éléphant" },
+
+  // --- Pop culture (suite) ---
+  { categorie: "Pop culture", texte: "Combien de films James Bond officiels existent ?", reponse: 25, unite: "films", source: "De Dr. No (1962) à Mourir peut attendre (2021)" },
+  { categorie: "Pop culture", texte: "Combien gagnaient les acteurs de Friends par épisode, à la fin ?", reponse: 1000000, unite: "dollars", source: "Chacun, saisons 9 et 10" },
+  { categorie: "Pop culture", texte: "Combien de titres sont disponibles sur Spotify ?", reponse: 1e8, unite: "titres", source: "Plus de 100 millions en 2024" },
+  { categorie: "Pop culture", texte: "Combien de minutes durent les 8 films Harry Potter mis bout à bout ?", reponse: 1180, unite: "minutes", source: "Presque 20 h de marathon" },
+  { categorie: "Pop culture", texte: "Combien d'écoutes a « Blinding Lights » sur Spotify ?", reponse: 4.5e9, unite: "écoutes", source: "Titre le plus écouté de la plateforme" },
+  { categorie: "Pop culture", texte: "Combien d'abonnés a MrBeast sur YouTube ?", reponse: 4e8, unite: "abonnés", source: "Chaîne la plus suivie au monde" },
+  { categorie: "Pop culture", texte: "Combien de mots contient Le Seigneur des Anneaux (les trois tomes) ?", reponse: 480000, unite: "mots", source: "Version originale" },
+  { categorie: "Pop culture", texte: "Combien a coûté Avengers : Endgame ?", reponse: 3.5e8, unite: "dollars", source: "≈ 356 millions, hors marketing" },
+  { categorie: "Pop culture", texte: "Combien d'exemplaires de GTA V ont été vendus ?", reponse: 2e8, unite: "exemplaires", source: "Plus de 200 millions, 2e jeu le plus vendu" },
+  { categorie: "Pop culture", texte: "Combien de concerts comptait l'Eras Tour de Taylor Swift ?", reponse: 149, unite: "concerts", source: "2023-2024, tournée la plus lucrative de l'histoire" },
+  { categorie: "Pop culture", texte: "Combien de saisons a duré Plus belle la vie (avant sa relance) ?", reponse: 18, unite: "saisons", source: "2004-2022, 4 665 épisodes" },
+  { categorie: "Pop culture", texte: "En combien de langues Astérix a-t-il été traduit ?", reponse: 110, unite: "langues", source: "Y compris le latin et le breton" },
+  { categorie: "Pop culture", texte: "Combien de chapitres compte le manga One Piece ?", reponse: 1100, unite: "chapitres", source: "Depuis 1997, toujours en cours" },
+  { categorie: "Pop culture", texte: "Combien d'entrées a fait Titanic au cinéma en France ?", reponse: 2.1e7, unite: "entrées", source: "Record absolu, 1998" },
+  { categorie: "Pop culture", texte: "Combien d'Oscars a remporté Le Retour du Roi ?", reponse: 11, unite: "Oscars", source: "11 sur 11 nominations, record à égalité" },
+  { categorie: "Pop culture", texte: "Combien de pixels composait le premier Mario (sprite 16×16) ?", reponse: 256, unite: "pixels", source: "Sa moustache existe parce que la bouche ne rentrait pas" },
+  { categorie: "Pop culture", texte: "Combien a été vendue la carte Pokémon la plus chère du monde ?", reponse: 5.3e6, unite: "dollars", source: "Pikachu Illustrator, achetée par Logan Paul" },
+
+  // --- Argent (suite) ---
+  { categorie: "Argent", texte: "Combien pèse 1 million d'euros en billets de 100 ?", reponse: 10, unite: "kg", source: "10 000 billets × 1 g" },
+  { categorie: "Argent", texte: "Combien coûte un lancement de fusée Falcon 9 (SpaceX) ?", reponse: 6.7e7, unite: "dollars", source: "Prix catalogue, ≈ 67 millions" },
+  { categorie: "Argent", texte: "Combien coûte un Airbus A380 neuf ?", reponse: 4.5e8, unite: "dollars", source: "Prix catalogue avant l'arrêt de la production" },
+  { categorie: "Argent", texte: "Combien de dollars encaisse Amazon chaque seconde ?", reponse: 19000, unite: "dollars", source: "≈ 600 milliards de chiffre d'affaires par an" },
+  { categorie: "Argent", texte: "Combien vaut un lingot d'or de 1 kg ?", reponse: 90000, unite: "euros", source: "Cours 2025, ça bouge chaque jour" },
+  { categorie: "Argent", texte: "Combien y a-t-il de milliardaires dans le monde ?", reponse: 2800, unite: "milliardaires", source: "Forbes, 2024" },
+  { categorie: "Argent", texte: "Combien coûte une voiture de Formule 1 ?", reponse: 1.5e7, unite: "dollars", source: "≈ 15 millions, sans le pilote" },
+  { categorie: "Argent", texte: "Quel est le loyer moyen d'un studio à Paris ?", reponse: 900, unite: "euros", source: "Par mois, charges comprises, 2024" },
+  { categorie: "Argent", texte: "Combien coûte le smartphone le plus cher du monde ?", reponse: 4.85e7, unite: "dollars", source: "Falcon Supernova iPhone 6, diamant rose" },
+  { categorie: "Argent", texte: "Combien a coûté la construction du Burj Khalifa ?", reponse: 1.5e9, unite: "dollars", source: "Pour 828 m de haut" },
+  { categorie: "Argent", texte: "Quel est le plus gros jackpot jamais gagné à l'EuroMillions ?", reponse: 2.5e8, unite: "euros", source: "250 millions, plafond du jeu" },
+  { categorie: "Argent", texte: "Combien coûte un mariage en France, en moyenne ?", reponse: 12000, unite: "euros", source: "Hors voyage de noces" },
+  { categorie: "Argent", texte: "Combien a coûté la Station spatiale internationale, en tout ?", reponse: 1.5e11, unite: "dollars", source: "L'objet le plus cher jamais construit" },
+  { categorie: "Argent", texte: "Combien de pièces de 2 € pour faire 1 million d'euros ?", reponse: 500000, unite: "pièces", source: "Soit 4,25 tonnes" },
+  { categorie: "Argent", texte: "Combien a été vendu le cheval le plus cher de l'histoire ?", reponse: 7e7, unite: "dollars", source: "Fusaichi Pegasus, 2000" },
+  { categorie: "Argent", texte: "Quel est le SMIC net mensuel en France ?", reponse: 1430, unite: "euros", source: "2025, pour 35 h" },
+  { categorie: "Argent", texte: "Combien coûte le sandwich le plus cher du monde ?", reponse: 214, unite: "dollars", source: "Le « Quintessential Grilled Cheese », New York" },
+
+  // --- Quotidien (suite) ---
+  { categorie: "Quotidien", texte: "Combien de pas fait un Français par jour, en moyenne ?", reponse: 7000, unite: "pas", source: "Loin des 10 000 recommandés" },
+  { categorie: "Quotidien", texte: "Combien de messages WhatsApp sont envoyés dans le monde chaque jour ?", reponse: 1e11, unite: "messages", source: "100 milliards, chiffre Meta" },
+  { categorie: "Quotidien", texte: "Combien d'heures par jour passe-t-on sur son téléphone ?", reponse: 3.5, unite: "heures", source: "Moyenne mondiale 2024" },
+  { categorie: "Quotidien", texte: "Combien de rêves fait-on par nuit ?", reponse: 5, unite: "rêves", source: "On en oublie 95 %" },
+  { categorie: "Quotidien", texte: "Combien de cheveux perd-on chaque jour ?", reponse: 80, unite: "cheveux", source: "50 à 100, c'est normal" },
+  { categorie: "Quotidien", texte: "Combien de mails reçoit un salarié de bureau par jour ?", reponse: 100, unite: "mails", source: "Dont deux tiers inutiles" },
+  { categorie: "Quotidien", texte: "Combien d'heures par an un automobiliste parisien passe-t-il dans les bouchons ?", reponse: 100, unite: "heures", source: "INRIX, 2023" },
+  { categorie: "Quotidien", texte: "Combien de fois par heure se touche-t-on le visage ?", reponse: 23, unite: "fois", source: "Étude australienne sur des étudiants" },
+  { categorie: "Quotidien", texte: "Combien de chaussettes perd-on par an ?", reponse: 15, unite: "chaussettes", source: "Étude Samsung, 1 264 dans une vie" },
+  { categorie: "Quotidien", texte: "Combien de litres d'eau consomme une douche de 10 minutes ?", reponse: 150, unite: "litres", source: "≈ 15 L par minute" },
+  { categorie: "Quotidien", texte: "Combien de minutes met-on en moyenne à s'endormir ?", reponse: 15, unite: "minutes", source: "Moins de 5, c'est un signe de manque de sommeil" },
+  { categorie: "Quotidien", texte: "Combien de mots par minute lit un adulte ?", reponse: 250, unite: "mots", source: "En lecture normale, pas en diagonale" },
+  { categorie: "Quotidien", texte: "Combien de fois par jour va-t-on faire pipi ?", reponse: 7, unite: "fois", source: "Entre 4 et 10, tout va bien" },
+  { categorie: "Quotidien", texte: "Combien de kilomètres marche un facteur par jour ?", reponse: 15, unite: "km", source: "En tournée à pied en ville" },
+  { categorie: "Quotidien", texte: "Combien pèse une carte bancaire ?", reponse: 5, unite: "g", source: "Norme ISO, 85,6 × 54 mm" },
+  { categorie: "Quotidien", texte: "Combien de minutes par jour un Français regarde-t-il la télé ?", reponse: 210, unite: "minutes", source: "3 h 30, Médiamétrie" },
+  { categorie: "Quotidien", texte: "Combien de temps un feu rouge dure-t-il en moyenne, en France ?", reponse: 45, unite: "secondes", source: "Entre 30 et 90 selon le carrefour" },
+
+  // --- Records (suite) ---
+  { categorie: "Records", texte: "De combien de kilomètres d'altitude a sauté Felix Baumgartner en 2012 ?", reponse: 39, unite: "km", source: "Il a franchi le mur du son en chute libre" },
+  { categorie: "Records", texte: "Combien d'heures a duré le plus long temps sans dormir ?", reponse: 264, unite: "heures", source: "Randy Gardner, 1964, 11 jours" },
+  { categorie: "Records", texte: "Combien mesurait l'homme le plus grand de l'histoire ?", reponse: 272, unite: "cm", source: "Robert Wadlow, 2,72 m" },
+  { categorie: "Records", texte: "Combien mesurait la plus longue chevelure jamais mesurée ?", reponse: 5.6, unite: "mètres", source: "Xie Qiuping, Chine, 2004" },
+  { categorie: "Records", texte: "Combien d'enfants a eu la femme la plus prolifique de l'histoire ?", reponse: 69, unite: "enfants", source: "Une paysanne russe du XVIIIe siècle, 27 accouchements" },
+  { categorie: "Records", texte: "Quel est le record du monde du 100 m ?", reponse: 9.58, unite: "secondes", source: "Usain Bolt, Berlin 2009" },
+  { categorie: "Records", texte: "Combien de personnes sont entrées dans une Mini pour le record ?", reponse: 28, unite: "personnes", source: "2012, une Mini moderne" },
+  { categorie: "Records", texte: "Combien de kilomètres fait le plus long tunnel routier du monde ?", reponse: 24.5, unite: "km", source: "Tunnel de Lærdal, Norvège" },
+  { categorie: "Records", texte: "À quel âge est morte la personne la plus vieille de l'histoire ?", reponse: 122, unite: "ans", source: "Jeanne Calment, 1875-1997" },
+  { categorie: "Records", texte: "Combien d'heures dure le plus long vol commercial sans escale ?", reponse: 19, unite: "heures", source: "Singapour → New York" },
+  { categorie: "Records", texte: "Combien de minutes dure le record d'apnée statique (sans oxygène avant) ?", reponse: 11.5, unite: "minutes", source: "Branko Petrović, 2014" },
+  { categorie: "Records", texte: "Quel est le record de vitesse d'un train ?", reponse: 575, unite: "km/h", source: "TGV, 2007, entre Paris et Strasbourg" },
+  { categorie: "Records", texte: "Combien d'heures a duré le plus long marathon de jeux vidéo ?", reponse: 138, unite: "heures", source: "Guinness, sur un jeu de tir" },
+  { categorie: "Records", texte: "Quel diamètre faisait la plus grosse bulle de chewing-gum jamais soufflée ?", reponse: 50, unite: "cm", source: "Chad Fell, 2004, sans les mains" },
+  { categorie: "Records", texte: "Combien de lettres compte le plus long mot du dictionnaire français ?", reponse: 25, unite: "lettres", source: "Anticonstitutionnellement" },
+  { categorie: "Records", texte: "Combien de spectateurs au plus grand concert de l'histoire ?", reponse: 3.5e6, unite: "spectateurs", source: "Rod Stewart, Copacabana, 1994" },
+  { categorie: "Records", texte: "En combien de jours a été fait le tour du monde à la voile le plus rapide ?", reponse: 40, unite: "jours", source: "Trophée Jules-Verne, 2017" },
+];
+
+const NB_QUESTIONS = 10;
+
+// ================================================================
+// 2. SCORE (courbe en cloche sur l'écart en puissances de 10)
+// ================================================================
+function calculerScore(estimation, reponse) {
+  if (estimation <= 0) return 0;
+  const ecart = Math.abs(Math.log10(estimation / reponse));
+  return Math.round(100 * Math.exp(-Math.pow(ecart / 0.75, 1.5)));
+}
+function mentionPour(score) {
+  if (score >= 95) return "🎯 Chirurgical";
+  if (score >= 80) return "🔥 Très chaud";
+  if (score >= 55) return "👍 Bon ordre de grandeur";
+  if (score >= 25) return "🤏 Pas loin… enfin, si";
+  if (score >= 5)  return "🌍 Autre continent";
+  return "🚀 Autre planète";
+}
+
+// ================================================================
+// 3. OUTILS
+// ================================================================
+function $(id) { return document.getElementById(id); }
+function formaterNombre(n) {
+  const options = Number.isInteger(n) ? {} : { maximumFractionDigits: 2 };
+  return n.toLocaleString("fr-FR", options);
+}
+function melanger(t) {
+  const c = [...t];
+  for (let i = c.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [c[i], c[j]] = [c[j], c[i]]; }
+  return c;
+}
+function afficherEcran(id) {
+  document.querySelectorAll(".ecran").forEach(e => e.classList.remove("actif"));
+  $(id).classList.add("actif");
+  window.scrollTo(0, 0);
+}
+function moyenne(t) { return t.length ? t.reduce((s, x) => s + x, 0) / t.length : 0; }
+function auHasard(t) { return t[Math.floor(Math.random() * t.length)]; }
+// Protège contre un pseudo contenant du HTML (ex : <b>)
+function echapper(s) { return String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
+
+// Anti-répétition (session)
+const dejaVues = new Set();
+function tirerQuestions() {
+  let dispo = BANQUE.filter(q => !dejaVues.has(q));
+  if (dispo.length < NB_QUESTIONS) { dejaVues.clear(); dispo = [...BANQUE]; }
+  const tirage = melanger(dispo).slice(0, NB_QUESTIONS);
+  tirage.forEach(q => dejaVues.add(q));
+  return tirage;
+}
+
+// ---- Composants réutilisés par tous les modes ----
+function construireBarreProgression(el, index) {
+  el.innerHTML = "";
+  for (let i = 0; i < NB_QUESTIONS; i++) {
+    const seg = document.createElement("i");
+    if (i < index) seg.className = "fait";
+    if (i === index) seg.className = "en-cours";
+    el.appendChild(seg);
+  }
+}
+function animerRevelation(el, q, apres) {
+  el.classList.remove("fige");
+  const cible = formaterNombre(q.reponse);
+  const reduit = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  let tours = reduit ? 0 : 18;
+  const tick = () => {
+    if (tours-- > 0) {
+      el.textContent = cible.replace(/\d/g, () => Math.floor(Math.random() * 10)) + " " + q.unite;
+      setTimeout(tick, 40 + (18 - tours) * 5);
+    } else {
+      el.textContent = cible + " " + q.unite;
+      el.classList.add("fige");
+      apres();
+    }
+  };
+  tick();
+}
+// Carte de résultat d'un joueur : titre, estimation, score animé, règle.
+function creerCarteResultat(conteneur, titre, estimation, score, q, trophee) {
+  const carte = document.createElement("div");
+  carte.className = "carte apparait";
+  const estimTxt = estimation === null ? "pas de réponse" : formaterNombre(estimation) + " " + q.unite;
+  carte.innerHTML = `
+    <div class="ligne-joueur">
+      <div>
+        <div class="nom-joueur">${trophee ? '<span class="trophee">🏆</span> ' : ""}${echapper(titre)}</div>
+        <div class="estimation">${estimTxt}</div>
+        <span class="mention ${score >= 80 ? "top" : ""}">${estimation === null ? "😴 Trop lent" : mentionPour(score)}</span>
+      </div>
+      <div class="score">0 %</div>
+    </div>
+    ${estimation === null ? "" : construireRegle(estimation, q.reponse)}
+  `;
+  conteneur.appendChild(carte);
+  compterJusqua(carte.querySelector(".score"), score, 700);
+  const repere = carte.querySelector(".repere");
+  if (repere) requestAnimationFrame(() => requestAnimationFrame(() => { repere.style.left = repere.dataset.cible + "%"; }));
+}
+function compterJusqua(el, cible, duree) {
+  const debut = performance.now();
+  const etape = (t) => {
+    const p = Math.min(1, (t - debut) / duree);
+    el.textContent = Math.round(cible * (1 - Math.pow(1 - p, 3))) + " %";
+    if (p < 1) requestAnimationFrame(etape);
+  };
+  requestAnimationFrame(etape);
+}
+const PORTEE = 3;
+function construireRegle(estimation, reponse) {
+  let html = '<div class="regle">';
+  for (let p = -PORTEE; p <= PORTEE; p++) {
+    const x = 50 + (p / PORTEE) * 50;
+    const label = p === 0 ? "vrai" : (p > 0 ? "×" : "÷") + formaterNombre(10 ** Math.abs(p));
+    html += `<div class="grad${p === 0 ? " centre" : ""}" style="left:${x}%"></div><div class="lab" style="left:${x}%">${label}</div>`;
+  }
+  if (estimation > 0) {
+    const ecart = Math.log10(estimation / reponse);
+    const x = Math.min(100, Math.max(0, 50 + (ecart / PORTEE) * 50));
+    html += `<div class="repere" style="left:${ecart < 0 ? 0 : 100}%" data-cible="${x.toFixed(1)}"></div>`;
+  }
+  return html + "</div>";
+}
+function construirePodium(classement) {
+  // classement = [{ nom, moyenne, victoires }] trié décroissant
+  const ordre = [classement[1], classement[0], classement[2]].filter(Boolean);
+  const classes = ["or", "argent", "bronze"], medailles = ["🥇", "🥈", "🥉"];
+  let html = '<div class="podium">';
+  ordre.forEach(j => {
+    const r = classement.indexOf(j);
+    html += `<div class="marche ${classes[r]}"><div class="medaille">${medailles[r]}</div><div class="nom">${echapper(j.nom)}</div><div class="pts">${Math.round(j.moyenne)} %</div></div>`;
+  });
+  html += '</div><ul class="liste">';
+  classement.forEach((j, i) => {
+    const v = j.victoires || 0;
+    html += `<li><span><span class="rang">${i + 1}.</span>${echapper(j.nom)}<span class="aide"> · ${v} manche${v > 1 ? "s" : ""} gagnée${v > 1 ? "s" : ""}</span></span><span class="nombre">${Math.round(j.moyenne)} %</span></li>`;
+  });
+  return html + "</ul>";
+}
+function commentaireFinal(m) {
+  if (m >= 85) return "Enrico Fermi t'aurait engagé sur-le-champ.";
+  if (m >= 65) return "Solide. Tu sens les ordres de grandeur.";
+  if (m >= 40) return "Honorable. Le monde est plus grand (ou plus petit) que tu ne crois.";
+  return "Tu joues à l'instinct, et l'instinct a des choses à apprendre.";
+}
+
+// ================================================================
+// 4. MODES SOLO ET "MÊME TÉLÉPHONE"  (inchangés)
+// ================================================================
+const partie = { mode: "solo", joueurs: [], questions: [], indexQuestion: 0, indexJoueur: 0, estimations: [] };
+
+function demarrerPartie(mode) {
+  partie.mode = mode;
+  partie.questions = tirerQuestions();
+  partie.indexQuestion = 0;
+  if (mode === "solo") partie.joueurs = [{ nom: "Toi", scores: [], victoires: 0 }];
+  partie.joueurs.forEach(j => { j.scores = []; j.victoires = 0; });
+  lancerQuestion();
+}
+function lancerQuestion() {
+  const q = partie.questions[partie.indexQuestion];
+  partie.indexJoueur = 0; partie.estimations = [];
+  construireBarreProgression($("progression"), partie.indexQuestion);
+  $("categorie").textContent = q.categorie;
+  $("texte-question").textContent = q.texte;
+  $("unite").textContent = q.unite;
+  $("erreur-reponse").textContent = "";
+  tourSuivant();
+}
+function tourSuivant() {
+  $("champ-reponse").value = "";
+  if (partie.mode === "local") {
+    const joueur = partie.joueurs[partie.indexJoueur];
+    $("nom-passe").textContent = joueur.nom;
+    $("emoji-passe").textContent = auHasard(["📱", "🤫", "🎲", "🧠", "🤔", "🎯"]);
+    $("label-reponse").textContent = "Estimation de " + joueur.nom;
+    const nom = $("nom-passe"); nom.style.animation = "none"; nom.offsetHeight; nom.style.animation = "";
+    afficherEcran("ecran-passe");
+  } else {
+    $("label-reponse").textContent = "Ton estimation";
+    afficherEcran("ecran-question");
+    $("champ-reponse").focus();
+  }
+}
+function validerReponse() {
+  const valeur = parseFloat($("champ-reponse").value);
+  if (Number.isNaN(valeur)) { $("erreur-reponse").textContent = "Il faut un nombre ! Même au pif."; return; }
+  $("erreur-reponse").textContent = "";
+  partie.estimations.push(valeur);
+  partie.indexJoueur++;
+  if (partie.indexJoueur < partie.joueurs.length) tourSuivant(); else afficherResultatManche();
+}
+function afficherResultatManche() {
+  const q = partie.questions[partie.indexQuestion];
+  const resultats = partie.joueurs.map((joueur, i) => {
+    const estimation = partie.estimations[i];
+    const score = calculerScore(estimation, q.reponse);
+    joueur.scores.push(score);
+    return { joueur, estimation, score };
+  });
+  let meilleur = null;
+  if (partie.mode === "local") { meilleur = resultats.reduce((a, b) => (b.score > a.score ? b : a)); meilleur.joueur.victoires++; }
+  $("source").textContent = "";
+  $("resultats-joueurs").innerHTML = "";
+  $("btn-suivant").style.visibility = "hidden";
+  $("btn-suivant").textContent = partie.indexQuestion === NB_QUESTIONS - 1 ? "Voir le podium 🏆" : "Question suivante →";
+  afficherEcran("ecran-resultat");
+  animerRevelation($("reveal"), q, () => {
+    $("source").textContent = q.source;
+    const ordonnes = [...resultats].sort((a, b) => a.score - b.score);
+    ordonnes.forEach((r, i) => setTimeout(() => creerCarteResultat($("resultats-joueurs"), partie.mode === "local" ? r.joueur.nom : "Ton estimation", r.estimation, r.score, q, r === meilleur), 350 * i));
+    setTimeout(() => { $("btn-suivant").style.visibility = "visible"; }, 350 * ordonnes.length + 300);
+  });
+}
+function questionSuivante() {
+  partie.indexQuestion++;
+  if (partie.indexQuestion < NB_QUESTIONS) lancerQuestion(); else afficherFin();
+}
+function afficherFin() {
+  const contenu = $("contenu-fin");
+  if (partie.mode === "solo") {
+    const m = Math.round(moyenne(partie.joueurs[0].scores));
+    $("titre-fin").textContent = "Ta moyenne";
+    contenu.innerHTML = `<p class="score-solo">${m} %</p><p class="centre" style="margin-top:14px">${commentaireFinal(m)}</p><p class="aide centre" style="margin-top:8px">Meilleure réponse : ${Math.max(...partie.joueurs[0].scores)} %</p>`;
+  } else {
+    $("titre-fin").textContent = "Le podium";
+    const classement = partie.joueurs.map(j => ({ nom: j.nom, moyenne: moyenne(j.scores), victoires: j.victoires })).sort((a, b) => b.moyenne - a.moyenne);
+    contenu.innerHTML = construirePodium(classement);
+  }
+  afficherEcran("ecran-fin");
+  lancerConfettis();
+}
+function ajouterJoueur() {
+  const champ = $("champ-nom"), nom = champ.value.trim(), err = $("erreur-nom");
+  if (!nom) { err.textContent = "Un nom, s'il te plaît."; return; }
+  if (partie.joueurs.some(j => j.nom.toLowerCase() === nom.toLowerCase())) { err.textContent = "Déjà pris !"; return; }
+  if (partie.joueurs.length >= 8) { err.textContent = "8 joueurs max, c'est déjà une belle soirée."; return; }
+  err.textContent = "";
+  partie.joueurs.push({ nom, scores: [], victoires: 0 });
+  champ.value = ""; champ.focus();
+  rafraichirListeJoueurs();
+}
+function rafraichirListeJoueurs() {
+  const liste = $("liste-joueurs"); liste.innerHTML = "";
+  partie.joueurs.forEach((j, i) => {
+    const li = document.createElement("li");
+    li.innerHTML = `<span>${auHasard(["🎲", "🧠", "🦊", "🐙", "🌶️", "🍕", "🦄", "🐧"])} ${echapper(j.nom)}</span>`;
+    const btn = document.createElement("button");
+    btn.className = "mini-btn"; btn.textContent = "Retirer";
+    btn.addEventListener("click", () => { partie.joueurs.splice(i, 1); rafraichirListeJoueurs(); });
+    li.appendChild(btn); liste.appendChild(li);
+  });
+  $("btn-commencer").disabled = partie.joueurs.length < 2;
+}
+
+// ================================================================
+// 5. MODE MULTI-TÉLÉPHONES
+//
+// Principe : une "salle" est un petit objet stocké chez Firebase à
+// l'adresse salles/CODE. L'HÔTE (l'écran principal) est le seul à
+// écrire l'état du jeu (lobby → question → resultat → fin). Les
+// JOUEURS n'écrivent que leur nom et leurs réponses. Tout le monde
+// "écoute" la salle : dès qu'elle change, l'écran se met à jour.
+//
+// Structure de salles/CODE :
+//   etat        : "lobby" | "question" | "resultat" | "fin"
+//   questions   : [12, 57, 3, ...]  (indices dans BANQUE)
+//   index       : numéro de la question en cours
+//   finTimer    : heure (ms) à laquelle le temps est écoulé
+//   joueurs     : { idJoueur: { nom, scores: {0: 78, 1: 12, ...}, victoires } }
+//   reponses    : { index: { idJoueur: valeur } }
+//   resultats   : { index: { idJoueur: { estimation, score } } }
+// ================================================================
+let db = null;
+function initFirebase() {
+  if (!CONFIG_FIREBASE.databaseURL) return false;
+  if (!db) { firebase.initializeApp(CONFIG_FIREBASE); db = firebase.database(); }
+  return true;
+}
+
+const multi = {
+  role: null,        // "hote" ou "joueur"
+  code: null,
+  ref: null,         // référence Firebase vers salles/CODE
+  salle: null,       // dernière copie reçue de la salle
+  idJoueur: null,    // identifiant de CE téléphone (joueur)
+  pseudo: null,
+  timerInterval: null,
+  dernierEtatAffiche: null, // pour ne pas rejouer les animations à chaque mise à jour
+  aRepondu: false,
+};
+
+// Identifiant aléatoire pour ce téléphone, conservé si on recharge la page.
+function monIdJoueur() {
+  let id = sessionStorage.getItem("fermi-id");
+  if (!id) { id = "j" + Math.random().toString(36).slice(2, 10); sessionStorage.setItem("fermi-id", id); }
+  return id;
+}
+function genererCode() {
+  const lettres = "ABCDEFGHJKLMNPQRSTUVWXYZ"; // sans I et O (confusion avec 1 et 0)
+  return Array.from({ length: 4 }, () => auHasard(lettres)).join("");
+}
+function questionCourante(salle) { return BANQUE[salle.questions[salle.index]]; }
+function listeJoueurs(salle) {
+  return Object.entries(salle.joueurs || {}).map(([id, j]) => ({ id, ...j, scores: Object.values(j.scores || {}) }));
+}
+function classementSalle(salle) {
+  return listeJoueurs(salle).map(j => ({ ...j, moyenne: moyenne(j.scores) })).sort((a, b) => b.moyenne - a.moyenne);
+}
+
+// ---------- HÔTE ----------
+async function creerSalle() {
+  if (!initFirebase()) { $("erreur-multi").textContent = "Config Firebase manquante (voir le guide)."; return; }
+  multi.role = "hote";
+  multi.code = genererCode();
+  multi.ref = db.ref("salles/" + multi.code);
+  await multi.ref.set({
+    etat: "lobby",
+    questions: tirerQuestions().map(q => BANQUE.indexOf(q)),
+    index: 0,
+    creeLe: Date.now(),
+  });
+  // Si l'hôte ferme la page, la salle est supprimée.
+  multi.ref.onDisconnect().remove();
+  $("code-affiche").textContent = multi.code;
+  const url = location.href.split("?")[0] + "?salle=" + multi.code;
+  $("lien-affiche").textContent = url;
+  ecouterSalle();
+}
+
+function lancerPartieMulti() {
+  multi.ref.update({ etat: "question", index: 0, finTimer: Date.now() + DUREE_QUESTION * 1000, reponses: null, resultats: null });
+}
+
+// L'hôte vérifie à chaque changement si tout le monde a répondu ou si le temps est fini.
+function hoteSurveilleManche(salle) {
+  if (salle.etat !== "question") return;
+  const joueurs = listeJoueurs(salle);
+  const reponses = (salle.reponses && salle.reponses[salle.index]) || {};
+  const tousRepondu = joueurs.length > 0 && joueurs.every(j => reponses[j.id] !== undefined);
+  if (tousRepondu || Date.now() >= salle.finTimer) revelerMancheMulti(salle);
+}
+
+function revelerMancheMulti(salle) {
+  if (salle.etat !== "question") return; // évite de le faire deux fois
+  const q = questionCourante(salle);
+  const reponses = (salle.reponses && salle.reponses[salle.index]) || {};
+  const resultats = {};
+  let meilleurId = null, meilleurScore = -1;
+  const maj = {};
+  listeJoueurs(salle).forEach(j => {
+    const estimation = reponses[j.id] !== undefined ? reponses[j.id] : null;
+    const score = estimation === null ? 0 : calculerScore(estimation, q.reponse);
+    resultats[j.id] = { estimation, score };
+    maj[`joueurs/${j.id}/scores/${salle.index}`] = score;
+    if (score > meilleurScore) { meilleurScore = score; meilleurId = j.id; }
+  });
+  if (meilleurId && meilleurScore > 0) {
+    const v = (salle.joueurs[meilleurId].victoires || 0) + 1;
+    maj[`joueurs/${meilleurId}/victoires`] = v;
+    resultats[meilleurId].trophee = true;
+  }
+  maj[`resultats/${salle.index}`] = resultats;
+  maj["etat"] = "resultat";
+  multi.ref.update(maj);
+}
+
+function questionSuivanteMulti() {
+  const s = multi.salle;
+  if (s.index + 1 < NB_QUESTIONS) {
+    multi.ref.update({ etat: "question", index: s.index + 1, finTimer: Date.now() + DUREE_QUESTION * 1000 });
+  } else {
+    multi.ref.update({ etat: "fin" });
+  }
+}
+
+function rejouerMulti() {
+  // Même salle, mêmes joueurs, nouvelles questions, scores remis à zéro.
+  const maj = { etat: "lobby", index: 0, questions: tirerQuestions().map(q => BANQUE.indexOf(q)), reponses: null, resultats: null };
+  listeJoueurs(multi.salle).forEach(j => { maj[`joueurs/${j.id}/scores`] = null; maj[`joueurs/${j.id}/victoires`] = 0; });
+  multi.ref.update(maj);
+}
+
+// ---------- JOUEUR ----------
+async function rejoindreSalle() {
+  const code = $("champ-code").value.trim().toUpperCase();
+  const pseudo = $("champ-pseudo").value.trim();
+  const err = $("erreur-multi");
+  if (code.length !== 4) { err.textContent = "Le code fait 4 lettres."; return; }
+  if (!pseudo) { err.textContent = "Un prénom, s'il te plaît."; return; }
+  if (!initFirebase()) { err.textContent = "Config Firebase manquante (voir le guide)."; return; }
+  const ref = db.ref("salles/" + code);
+  const snap = await ref.get();
+  if (!snap.exists()) { err.textContent = "Cette salle n'existe pas (ou plus)."; return; }
+  const salle = snap.val();
+  const dejaLa = salle.joueurs && salle.joueurs[monIdJoueur()];
+  if (salle.etat !== "lobby" && !dejaLa) { err.textContent = "La partie a déjà commencé."; return; }
+  if (listeJoueurs(salle).some(j => j.nom.toLowerCase() === pseudo.toLowerCase() && j.id !== monIdJoueur())) { err.textContent = "Ce prénom est déjà pris dans la salle."; return; }
+  err.textContent = "";
+  multi.role = "joueur"; multi.code = code; multi.ref = ref;
+  multi.idJoueur = monIdJoueur(); multi.pseudo = pseudo;
+  const refMoi = ref.child("joueurs/" + multi.idJoueur);
+  await refMoi.update({ nom: pseudo, victoires: dejaLa ? (dejaLa.victoires || 0) : 0 });
+  // Si le joueur ferme la page pendant le lobby, on le retire.
+  if (salle.etat === "lobby") refMoi.onDisconnect().remove();
+  $("pseudo-attente").textContent = pseudo;
+  ecouterSalle();
+}
+
+function envoyerReponseJoueur() {
+  const valeur = parseFloat($("champ-reponse-joueur").value);
+  if (Number.isNaN(valeur)) { $("erreur-joueur").textContent = "Il faut un nombre ! Même au pif."; return; }
+  $("erreur-joueur").textContent = "";
+  multi.ref.child(`reponses/${multi.salle.index}/${multi.idJoueur}`).set(valeur);
+  multi.aRepondu = true;
+  $("bloc-saisie-joueur").style.display = "none";
+  $("joueur-a-repondu").style.display = "block";
+}
+
+// ---------- ÉCOUTE ET AFFICHAGE (commun) ----------
+function ecouterSalle() {
+  multi.dernierEtatAffiche = null;
+  multi.ref.on("value", snap => {
+    const salle = snap.val();
+    if (!salle) { quitterMulti("La salle a été fermée par l'hôte."); return; }
+    multi.salle = salle;
+    if (multi.role === "hote") { afficherHote(salle); hoteSurveilleManche(salle); }
+    else afficherJoueur(salle);
+  });
+}
+
+function quitterMulti(message) {
+  if (multi.ref) { multi.ref.off(); if (multi.role === "hote") multi.ref.remove(); else if (multi.idJoueur) multi.ref.child("joueurs/" + multi.idJoueur).onDisconnect().cancel(); }
+  arreterTimer();
+  Object.assign(multi, { role: null, code: null, ref: null, salle: null, dernierEtatAffiche: null, aRepondu: false });
+  afficherEcran("ecran-accueil");
+  $("erreur-accueil").textContent = message || "";
+}
+
+// Timer visuel : la barre se vide jusqu'à finTimer.
+function lancerTimer(elBarre, finTimer, surFin) {
+  arreterTimer();
+  const total = DUREE_QUESTION * 1000;
+  const tick = () => {
+    const reste = Math.max(0, finTimer - Date.now());
+    elBarre.style.width = (100 * reste / total) + "%";
+    if (reste === 0) { arreterTimer(); if (surFin) surFin(); }
+  };
+  tick();
+  multi.timerInterval = setInterval(tick, 250);
+}
+function arreterTimer() { if (multi.timerInterval) { clearInterval(multi.timerInterval); multi.timerInterval = null; } }
+
+// "Clé" d'un état : etat + index. Si elle ne change pas, on ne
+// refait que les petites mises à jour (jetons), pas les animations.
+function cleEtat(salle) { return salle.etat + "-" + salle.index; }
+
+function afficherHote(salle) {
+  const nouveau = cleEtat(salle) !== multi.dernierEtatAffiche;
+  multi.dernierEtatAffiche = cleEtat(salle);
+  const joueurs = listeJoueurs(salle);
+
+  if (salle.etat === "lobby") {
+    $("jetons-lobby").innerHTML = joueurs.map(j => `<span class="jeton">${echapper(j.nom)}</span>`).join("");
+    $("btn-lancer").disabled = joueurs.length < 1;
+    $("aide-lobby").innerHTML = joueurs.length ? `${joueurs.length} joueur${joueurs.length > 1 ? "s" : ""} prêt${joueurs.length > 1 ? "s" : ""}` : 'En attente des joueurs<span class="points"></span>';
+    if (nouveau) afficherEcran("ecran-hote-lobby");
+  }
+
+  if (salle.etat === "question") {
+    const q = questionCourante(salle);
+    const reponses = (salle.reponses && salle.reponses[salle.index]) || {};
+    if (nouveau) {
+      construireBarreProgression($("progression-hote"), salle.index);
+      $("categorie-hote").textContent = q.categorie;
+      $("texte-question-hote").textContent = q.texte;
+      $("unite-hote").textContent = q.unite;
+      afficherEcran("ecran-hote-question");
+      // Quand le temps est fini, l'hôte révèle même si tout le monde n'a pas répondu
+      lancerTimer($("timer-hote"), salle.finTimer, () => revelerMancheMulti(multi.salle));
+    }
+    $("jetons-question").innerHTML = joueurs.map(j => `<span class="jeton ${reponses[j.id] !== undefined ? "repondu" : ""}">${echapper(j.nom)}</span>`).join("");
+    const n = Object.keys(reponses).length;
+    $("compteur-hote").textContent = `${n} / ${joueurs.length} ont répondu`;
+  }
+
+  if (salle.etat === "resultat" && nouveau) {
+    arreterTimer();
+    const q = questionCourante(salle);
+    const resultats = (salle.resultats && salle.resultats[salle.index]) || {};
+    $("source-hote").textContent = "";
+    $("resultats-hote").innerHTML = "";
+    $("btn-suivant-hote").style.visibility = "hidden";
+    $("btn-suivant-hote").textContent = salle.index === NB_QUESTIONS - 1 ? "Voir le podium 🏆" : "Question suivante →";
+    afficherEcran("ecran-hote-resultat");
+    animerRevelation($("reveal-hote"), q, () => {
+      $("source-hote").textContent = q.source;
+      const lignes = joueurs.map(j => ({ nom: j.nom, ...(resultats[j.id] || { estimation: null, score: 0 }) })).sort((a, b) => a.score - b.score);
+      lignes.forEach((r, i) => setTimeout(() => creerCarteResultat($("resultats-hote"), r.nom, r.estimation, r.score, q, r.trophee), 350 * i));
+      setTimeout(() => { $("btn-suivant-hote").style.visibility = "visible"; }, 350 * lignes.length + 300);
+    });
+  }
+
+  if (salle.etat === "fin" && nouveau) {
+    $("contenu-multi-fin").innerHTML = construirePodium(classementSalle(salle));
+    $("btn-multi-rejouer").style.display = "block";
+    afficherEcran("ecran-multi-fin");
+    lancerConfettis();
+  }
+}
+
+function afficherJoueur(salle) {
+  const nouveau = cleEtat(salle) !== multi.dernierEtatAffiche;
+  multi.dernierEtatAffiche = cleEtat(salle);
+  if (!nouveau) return;
+
+  if (salle.etat === "lobby") {
+    multi.aRepondu = false;
+    afficherEcran("ecran-joueur-attente");
+  }
+
+  if (salle.etat === "question") {
+    const q = questionCourante(salle);
+    const reponses = (salle.reponses && salle.reponses[salle.index]) || {};
+    multi.aRepondu = reponses[multi.idJoueur] !== undefined; // utile si on recharge la page
+    $("categorie-joueur").textContent = q.categorie;
+    $("texte-question-joueur").textContent = q.texte;
+    $("unite-joueur").textContent = q.unite;
+    $("champ-reponse-joueur").value = "";
+    $("erreur-joueur").textContent = "";
+    $("bloc-saisie-joueur").style.display = multi.aRepondu ? "none" : "block";
+    $("joueur-a-repondu").style.display = multi.aRepondu ? "block" : "none";
+    afficherEcran("ecran-joueur-question");
+    lancerTimer($("timer-joueur"), salle.finTimer, () => { $("bloc-saisie-joueur").classList.add("verrouille"); });
+    $("bloc-saisie-joueur").classList.remove("verrouille");
+    if (!multi.aRepondu) $("champ-reponse-joueur").focus();
+  }
+
+  if (salle.etat === "resultat") {
+    arreterTimer();
+    const q = questionCourante(salle);
+    const moi = (salle.resultats && salle.resultats[salle.index] && salle.resultats[salle.index][multi.idJoueur]) || { estimation: null, score: 0 };
+    $("reveal-joueur").textContent = formaterNombre(q.reponse) + " " + q.unite;
+    $("source-joueur").textContent = q.source;
+    $("resultat-joueur").innerHTML = "";
+    creerCarteResultat($("resultat-joueur"), "Toi", moi.estimation, moi.score, q, moi.trophee);
+    $("mini-classement").innerHTML = classementSalle(salle).map((j, i) =>
+      `<li><span><span class="rang">${i + 1}.</span>${echapper(j.nom)}${j.id === multi.idJoueur ? " (toi)" : ""}</span><span class="nombre">${Math.round(j.moyenne)} %</span></li>`).join("");
+    afficherEcran("ecran-joueur-resultat");
+  }
+
+  if (salle.etat === "fin") {
+    $("contenu-multi-fin").innerHTML = construirePodium(classementSalle(salle));
+    $("btn-multi-rejouer").style.display = "none";
+    afficherEcran("ecran-multi-fin");
+    lancerConfettis();
+  }
+}
+
+// ================================================================
+// 6. DÉCOR
+// ================================================================
+function creerFondFlottant() {
+  const fond = $("fond-flottant");
+  const symboles = ["0", "1", "2", "3", "5", "7", "9", "×10", "?", "≈", "10³", "10⁶", "∞", "%"];
+  for (let i = 0; i < 18; i++) {
+    const s = document.createElement("span");
+    s.textContent = auHasard(symboles);
+    s.style.left = Math.random() * 100 + "vw";
+    s.style.fontSize = 1.5 + Math.random() * 4 + "rem";
+    s.style.animationDuration = 18 + Math.random() * 25 + "s";
+    s.style.animationDelay = -Math.random() * 40 + "s";
+    fond.appendChild(s);
+  }
+}
+function lancerConfettis() {
+  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const canvas = $("confettis"), ctx = canvas.getContext("2d");
+  canvas.width = window.innerWidth; canvas.height = window.innerHeight;
+  const couleurs = ["#ff4fa3", "#ffd166", "#3de0c5", "#ff8c42", "#ffffff"];
+  const pieces = Array.from({ length: 140 }, () => ({
+    x: Math.random() * canvas.width, y: -20 - Math.random() * canvas.height,
+    vx: (Math.random() - 0.5) * 2, vy: 2 + Math.random() * 3,
+    taille: 6 + Math.random() * 6, angle: Math.random() * Math.PI, vangle: (Math.random() - 0.5) * 0.2,
+    couleur: auHasard(couleurs),
+  }));
+  const debut = performance.now();
+  (function dessiner(t) {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    pieces.forEach(p => {
+      p.x += p.vx; p.y += p.vy; p.angle += p.vangle;
+      ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.angle); ctx.fillStyle = p.couleur;
+      ctx.fillRect(-p.taille / 2, -p.taille / 4, p.taille, p.taille / 2); ctx.restore();
+    });
+    if (t - debut < 4000) requestAnimationFrame(dessiner); else ctx.clearRect(0, 0, canvas.width, canvas.height);
+  })(debut);
+}
+
+// ================================================================
+// 7. BRANCHEMENT DES BOUTONS
+// ================================================================
+// Solo et même téléphone
+$("btn-solo").addEventListener("click", () => demarrerPartie("solo"));
+$("btn-local").addEventListener("click", () => { partie.joueurs = []; rafraichirListeJoueurs(); afficherEcran("ecran-joueurs"); $("champ-nom").focus(); });
+$("btn-retour-accueil").addEventListener("click", () => afficherEcran("ecran-accueil"));
+$("btn-ajouter").addEventListener("click", ajouterJoueur);
+$("btn-commencer").addEventListener("click", () => demarrerPartie("local"));
+$("btn-pret").addEventListener("click", () => { afficherEcran("ecran-question"); $("champ-reponse").focus(); });
+$("btn-valider").addEventListener("click", validerReponse);
+$("btn-suivant").addEventListener("click", questionSuivante);
+$("btn-rejouer").addEventListener("click", () => demarrerPartie(partie.mode));
+$("btn-accueil-fin").addEventListener("click", () => afficherEcran("ecran-accueil"));
+$("champ-nom").addEventListener("keydown", e => { if (e.key === "Enter") ajouterJoueur(); });
+$("champ-reponse").addEventListener("keydown", e => { if (e.key === "Enter") validerReponse(); });
+
+// Multi
+$("btn-multi").addEventListener("click", () => {
+  $("erreur-multi").textContent = initFirebase() ? "" : "Mode multi non configuré : remplis CONFIG_FIREBASE dans le fichier.";
+  afficherEcran("ecran-multi-accueil");
+});
+$("btn-multi-retour").addEventListener("click", () => afficherEcran("ecran-accueil"));
+$("onglet-rejoindre").addEventListener("click", () => { $("bloc-rejoindre").style.display = "block"; $("bloc-creer").style.display = "none"; $("onglet-rejoindre").className = "aqua"; $("onglet-creer").className = "inactif"; });
+$("onglet-creer").addEventListener("click", () => { $("bloc-rejoindre").style.display = "none"; $("bloc-creer").style.display = "block"; $("onglet-creer").className = "aqua"; $("onglet-rejoindre").className = "inactif"; });
+$("btn-creer").addEventListener("click", creerSalle);
+$("btn-rejoindre").addEventListener("click", rejoindreSalle);
+$("btn-lancer").addEventListener("click", lancerPartieMulti);
+$("btn-forcer").addEventListener("click", () => revelerMancheMulti(multi.salle));
+$("btn-suivant-hote").addEventListener("click", questionSuivanteMulti);
+$("btn-valider-joueur").addEventListener("click", envoyerReponseJoueur);
+$("btn-multi-rejouer").addEventListener("click", rejouerMulti);
+$("btn-multi-quitter").addEventListener("click", () => quitterMulti());
+$("champ-pseudo").addEventListener("keydown", e => { if (e.key === "Enter") rejoindreSalle(); });
+$("champ-reponse-joueur").addEventListener("keydown", e => { if (e.key === "Enter") envoyerReponseJoueur(); });
+
+// Si on arrive via un lien ?salle=ABCD, on pré-remplit le code
+const codeUrl = new URLSearchParams(location.search).get("salle");
+if (codeUrl) { $("champ-code").value = codeUrl.toUpperCase(); afficherEcran("ecran-multi-accueil"); }
+
+creerFondFlottant();
+</script>
+</body>
+</html>
